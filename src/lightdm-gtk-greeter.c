@@ -92,8 +92,12 @@ static GtkWidget    *screen_overlay_child;
 static GtkWidget    *login_window;
 static GtkImage     *user_image;
 static GtkComboBox  *user_combo;
-/* Login method selector ("Login with"), see auth-methods in lightdm.conf */
+/* Login method selector ("Login with"), see auth-methods in lightdm.conf.
+ * Either a combo box or, with touch-mode=true, a row of big icon buttons. */
 static GtkComboBoxText *auth_method_combo;
+static GtkWidget *auth_method_buttons;
+static gchar *current_auth_method;
+static gboolean touch_mode;
 static GtkEntry     *username_entry, *password_entry;
 static GtkLabel     *message_label;
 static GtkInfoBar   *info_bar;
@@ -2150,10 +2154,20 @@ auth_method_label (const gchar *method)
 static const gchar *
 get_auth_method (void)
 {
-    if (!auth_method_combo)
-        return "password";
-    const gchar *method = gtk_combo_box_get_active_id (GTK_COMBO_BOX (auth_method_combo));
-    return method ? method : "password";
+    return current_auth_method ? current_auth_method : "password";
+}
+
+/* Icon for the big touch buttons */
+static const gchar *
+auth_method_icon (const gchar *method)
+{
+    if (g_strcmp0 (method, "password") == 0)
+        return "dialog-password-symbolic";
+    if (g_strcmp0 (method, "fingerprint") == 0)
+        return "auth-fingerprint-symbolic";
+    if (g_strcmp0 (method, "yubikey") == 0 || g_strcmp0 (method, "smartcard") == 0)
+        return "auth-smartcard-symbolic";
+    return "system-lock-screen-symbolic";
 }
 
 static void
@@ -2553,13 +2567,16 @@ login_cb (GtkWidget *widget)
 /* Switching the method restarts authentication for the selected user right
  * away; LightDM stops the previous PAM conversation instead of letting it
  * run into its timeout. */
-void auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data);
-G_MODULE_EXPORT
-void
-auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data)
+static void
+auth_method_changed (const gchar *method)
 {
     GtkTreeIter iter;
     gchar *user = NULL;
+
+    if (g_strcmp0 (method, current_auth_method) == 0)
+        return;
+    g_free (current_auth_method);
+    current_auth_method = g_strdup (method);
 
     config_set_string (STATE_SECTION_GREETER, STATE_KEY_LAST_AUTH_METHOD, get_auth_method ());
     set_message_label (LIGHTDM_MESSAGE_TYPE_INFO, NULL);
@@ -2573,6 +2590,66 @@ auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data)
         start_authentication (user);
     }
     g_free (user);
+}
+
+void auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data);
+G_MODULE_EXPORT
+void
+auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data)
+{
+    const gchar *method = gtk_combo_box_get_active_id (widget);
+    if (method)
+        auth_method_changed (method);
+}
+
+static void
+auth_method_button_toggled_cb (GtkToggleButton *button, gpointer user_data)
+{
+    if (gtk_toggle_button_get_active (button))
+        auth_method_changed (g_object_get_data (G_OBJECT (button), "auth-method"));
+}
+
+/* touch-mode: one big icon button per method, like a segmented control */
+static void
+init_auth_method_buttons (GtkGrid *grid, gchar **methods, const gchar *selected)
+{
+    GSList *group = NULL;
+
+    auth_method_buttons = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_name (auth_method_buttons, "auth_method_buttons");
+    gtk_box_set_homogeneous (GTK_BOX (auth_method_buttons), TRUE);
+    gtk_widget_set_halign (auth_method_buttons, GTK_ALIGN_FILL);
+    gtk_widget_set_margin_top (auth_method_buttons, 8);
+    gtk_widget_set_margin_bottom (auth_method_buttons, 8);
+
+    for (gchar **m = methods; *m; m++)
+    {
+        GtkWidget *button = gtk_radio_button_new (group);
+        group = gtk_radio_button_get_group (GTK_RADIO_BUTTON (button));
+        gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (button), FALSE);
+        gtk_style_context_add_class (gtk_widget_get_style_context (button), "auth-method-button");
+        g_object_set_data_full (G_OBJECT (button), "auth-method", g_strdup (*m), g_free);
+
+        gchar *label = auth_method_label (*m);
+        GtkWidget *content = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+        GtkWidget *image = gtk_image_new_from_icon_name (auth_method_icon (*m), GTK_ICON_SIZE_DIALOG);
+        gtk_image_set_pixel_size (GTK_IMAGE (image), 48);
+        gtk_box_pack_start (GTK_BOX (content), image, TRUE, TRUE, 0);
+        gtk_box_pack_start (GTK_BOX (content), gtk_label_new (label), FALSE, FALSE, 0);
+        gtk_container_add (GTK_CONTAINER (button), content);
+        /* no tooltip: the label is visible, and a tooltip popping up under
+         * the finger/pointer would swallow the next tap */
+        atk_object_set_name (gtk_widget_get_accessible (button), label);
+        g_free (label);
+
+        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (button), g_strcmp0 (*m, selected) == 0);
+        g_signal_connect (button, "toggled", G_CALLBACK (auth_method_button_toggled_cb), NULL);
+        gtk_box_pack_start (GTK_BOX (auth_method_buttons), button, TRUE, TRUE, 0);
+    }
+
+    /* below the avatar and the entries, across the whole login box */
+    gtk_grid_attach (grid, auth_method_buttons, 0, 3, 2, 1);
+    gtk_widget_show_all (auth_method_buttons);
 }
 
 static void
@@ -2590,6 +2667,18 @@ init_auth_method_combo (GtkGrid *grid)
         return;
     }
 
+    /* Preselect the last used method if it is still enabled */
+    gchar *last = config_get_string (STATE_SECTION_GREETER, STATE_KEY_LAST_AUTH_METHOD, NULL);
+    current_auth_method = g_strdup (last && g_strv_contains ((const gchar * const *) methods, last) ? last : methods[0]);
+    g_free (last);
+
+    if (touch_mode)
+    {
+        init_auth_method_buttons (grid, methods, current_auth_method);
+        g_strfreev (methods);
+        return;
+    }
+
     auth_method_combo = GTK_COMBO_BOX_TEXT (gtk_combo_box_text_new ());
     gtk_widget_set_name (GTK_WIDGET (auth_method_combo), "auth_method_combobox");
     gtk_widget_set_tooltip_text (GTK_WIDGET (auth_method_combo), _("Login method"));
@@ -2599,11 +2688,7 @@ init_auth_method_combo (GtkGrid *grid)
         gtk_combo_box_text_append (auth_method_combo, *m, label);
         g_free (label);
     }
-
-    gchar *last = config_get_string (STATE_SECTION_GREETER, STATE_KEY_LAST_AUTH_METHOD, NULL);
-    if (!last || !gtk_combo_box_set_active_id (GTK_COMBO_BOX (auth_method_combo), last))
-        gtk_combo_box_set_active (GTK_COMBO_BOX (auth_method_combo), 0);
-    g_free (last);
+    gtk_combo_box_set_active_id (GTK_COMBO_BOX (auth_method_combo), current_auth_method);
     g_strfreev (methods);
 
     gtk_widget_set_margin_top (GTK_WIDGET (auth_method_combo), 6);
@@ -3212,6 +3297,9 @@ main (int argc, char **argv)
     message_label = GTK_LABEL (gtk_builder_get_object (builder, "message_label"));
     cancel_button = GTK_BUTTON (gtk_builder_get_object (builder, "cancel_button"));
     login_button = GTK_BUTTON (gtk_builder_get_object (builder, "login_button"));
+    touch_mode = config_get_bool (NULL, CONFIG_KEY_TOUCH_MODE, FALSE);
+    if (touch_mode)
+        gtk_style_context_add_class (gtk_widget_get_style_context (login_window), "touch-mode");
     init_auth_method_combo (GTK_GRID (gtk_builder_get_object (builder, "grid1")));
 
     /* Panel window*/
@@ -3450,6 +3538,26 @@ main (int argc, char **argv)
     gtk_css_provider_load_from_data (css_provider, lightdm_gtk_greeter_css_fallback, lightdm_gtk_greeter_css_fallback_length, NULL);
     gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (css_provider),
                                                fallback_css_priority);
+
+    /* touch-mode: finger-sized controls in the login box */
+    if (touch_mode)
+    {
+        static const gchar touch_css[] =
+            "#login_window.touch-mode button, #login_window.touch-mode entry {"
+            "  min-height: 56px; font-size: 18px; }"
+            "#login_window.touch-mode #login_button, #login_window.touch-mode #cancel_button {"
+            "  min-width: 120px; }"
+            "#login_window.touch-mode .auth-method-button {"
+            "  min-width: 104px; min-height: 104px; padding: 8px; font-size: 16px; }"
+            "#login_window.touch-mode #greeter_infobar label {"
+            "  font-size: 18px; padding: 6px 0; }"
+            "#login_window.touch-mode .auth-method-button:checked {"
+            "  box-shadow: inset 0 0 0 3px @theme_selected_bg_color; }";
+        css_provider = gtk_css_provider_new ();
+        gtk_css_provider_load_from_data (css_provider, touch_css, -1, NULL);
+        gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (css_provider),
+                                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
 
     /* Background */
     greeter_background = greeter_background_new (GTK_WIDGET (screen_overlay));
