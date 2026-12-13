@@ -1,0 +1,32 @@
+#!/usr/bin/make -f
+
+export DEB_LDFLAGS_MAINT_APPEND = -Wl,-O1
+export DEB_BUILD_MAINT_OPTIONS=hardening=+all
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		--disable-silent-rules \
+		--enable-kill-on-sigterm \
+		--disable-Werror \
+		--enable-libindicator
+
+override_dh_install:
+ifeq ($(shell dpkg-vendor --query vendor),Ubuntu)
+	dh_install debian/60-lightdm-gtk-greeter.conf usr/share/lightdm/lightdm.conf.d/
+	dh_install debian/01_ubuntu.conf usr/share/lightdm/lightdm-gtk-greeter.conf.d/
+else
+	dh_install debian/01_debian.conf usr/share/lightdm/lightdm-gtk-greeter.conf.d/
+endif
+	dh_install debian/apparmor/lightdm-gtk-greeter etc/apparmor.d/
+	dh_apparmor --profile-name=lightdm-gtk-greeter
+
+# Ubuntu doesn't use desktop-base
+override_dh_gencontrol:
+ifeq ($(shell dpkg-vendor --query vendor),Ubuntu)
+	dh_gencontrol -- -Vdesktop-base:Recommends=''
+else
+	dh_gencontrol -- -Vdesktop-base:Recommends='desktop-base'
+endif
+
+%:
+	dh $@

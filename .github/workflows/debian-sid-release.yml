@@ -1,0 +1,70 @@
+# Builds Debian sid packages and publishes them as a GitHub release.
+#
+#   git tag v2.0.12-styx1 && git push origin v2.0.12-styx1
+#
+# Needs the patched LightDM library: it is taken from the latest release of
+# https://github.com/styx-tdo/lightdm, so release LightDM first.
+# The tag must match the version in configure.ac; "-styxN" becomes the
+# Debian revision 0+styxN. "Run workflow" (manual) only builds and keeps the
+# packages as a downloadable artifact, without a release.
+name: Debian sid packages
+
+on:
+  push:
+    tags: ['v*-styx*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  LIGHTDM_REPO: styx-tdo/lightdm
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:sid
+    steps:
+      - name: Install git and gh
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates gh
+
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches configure.ac
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^AC_INIT(\[lightdm-gtk-greeter\],\[\([^]]*\)\].*/\1/p' configure.ac)
+          case "$GITHUB_REF_NAME" in
+            "v$version"-styx*) ;;
+            *) echo "::error::Tag $GITHUB_REF_NAME does not match configure.ac version $version"; exit 1 ;;
+          esac
+
+      - name: Download patched LightDM library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p lightdm-debs
+          gh release download --repo "$LIGHTDM_REPO" --dir lightdm-debs \
+            --pattern 'liblightdm-gobject-1-0_*.deb' \
+            --pattern 'liblightdm-gobject-dev_*.deb' \
+            --pattern 'gir1.2-lightdm-1_*.deb'
+          ls -l lightdm-debs
+
+      - name: Build packages
+        run: LIGHTDM_DEBS="$PWD/lightdm-debs" packaging/build-debian-sid.sh "${GITHUB_REF_NAME}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lightdm-gtk-greeter-debian-sid
+          path: dist/
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "lightdm-gtk-greeter $GITHUB_REF_NAME: login method selector + touch mode (Debian sid)" \
+            --notes-file packaging/RELEASE_NOTES.md \
+            dist/*.deb dist/*.dsc dist/*.tar.* dist/SHA256SUMS

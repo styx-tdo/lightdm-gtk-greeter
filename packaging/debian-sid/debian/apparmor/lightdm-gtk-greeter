@@ -1,0 +1,66 @@
+# vim:syntax=apparmor
+# Profile for restricting lightdm greeter
+
+#include <tunables/global>
+
+/usr/sbin/lightdm-gtk-greeter {
+  include <abstractions/base>
+  include <abstractions/dbus>
+  include <abstractions/dbus-session-strict>
+  include <abstractions/dconf>
+  include <abstractions/dri-common>
+  include <abstractions/fonts>
+  include <abstractions/freedesktop.org>
+  include <abstractions/glycin>
+  include <abstractions/gtk>
+  include <abstractions/mesa>
+  include <abstractions/nameservice-strict>
+  include <abstractions/private-files-strict>
+
+  # allow access to /var/lib/lightdm
+  owner /var/lib/lightdm rw,
+  owner /var/lib/lightdm/** rw, 
+
+  # allow read access to configuration files
+  /etc/lightdm/lightdm.conf r,
+  /etc/lightdm/lightdm.conf.d/ r,
+  /etc/lightdm/lightdm.conf.d/* r,
+  /etc/lightdm/lightdm-gtk-greeter.conf r,
+  /etc/lightdm/lightdm-gtk-greeter.conf.d/ r,
+  /etc/lightdm/lightdm-gtk-greeter.conf.d/* r,
+  /usr/share/lightdm/lightdm.conf.d/ r,
+  /usr/share/lightdm/lightdm.conf.d/* r,
+  /usr/share/lightdm/lightdm-gtk-greeter.conf.d/ r,
+  /usr/share/lightdm/lightdm-gtk-greeter.conf.d/* r,
+  /usr/share/lightdm/remote-sessions/ r,
+  /usr/share/lightdm/remote-sessions/* r,
+
+  # allow rw access to its own shared directory with lightdm
+  /var/lib/lightdm-data/lightdm rw,
+
+  # allow interaction with Xorg and Wayland
+  unix (connect, receive, send) type=stream peer=(addr="@/tmp/.X11-unix/X[0-9]*"),
+  /usr/share/xsessions/ r,
+  /usr/share/xsessions/* r,
+  /usr/share/wayland-sessions/ r,
+  /usr/share/wayland-sessions/* r,
+
+  # various
+  /usr/libexec/at-spi-bus-launcher ix,
+  owner @{run}/user/@{uid}/dconf/ rw,
+  owner @{run}/user/@{uid}/dconf/** rw,
+  / r,
+  deny /proc/@{pid}/cgroup r,
+
+  # theming
+  /usr/share/desktop-base/** r,
+  /usr/share/images/** r,
+  /usr/share/backgrounds/** r,
+  /var/lib/AccountsService/icons/* r,
+
+  # system
+  @{sys}/devices/system/cpu/ r,
+  @{sys}/devices/system/cpu/** r,
+
+  include if exists <local/lightdm-gtk-greeter>
+}

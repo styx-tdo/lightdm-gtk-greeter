@@ -42,3 +42,4 @@ src/lightdm-gtk-greeter-ui.h
 .deps
 .libs
 stamp*
+/dist/

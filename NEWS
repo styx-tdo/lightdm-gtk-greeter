@@ -1,3 +1,13 @@
+Overview of changes in lightdm-gtk-greeter 2.0.12
+
+    * Packaging and releases:
+      - packaging/debian-sid: Debian sid packaging (based on Debian's 2.0.9-5,
+        incl. its AppArmor profile)
+      - packaging/build-debian-sid.sh: builds .deb/source packages in dist/,
+        against the patched liblightdm-gobject from styx-tdo/lightdm
+      - GitHub Actions: pushing a tag v<version>-styx<N> builds the Debian sid
+        packages and publishes them as a release
+
 Overview of changes in lightdm-gtk-greeter 2.0.11
 
     * Touchscreen mode (touch-mode=true in lightdm-gtk-greeter.conf):
