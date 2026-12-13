@@ -53,6 +53,7 @@
 #define STATE_SECTION_GREETER           "/greeter"
 #define STATE_SECTION_A11Y              "/a11y-states"
 #define STATE_KEY_LAST_USER             "last-user"
+#define STATE_KEY_LAST_AUTH_METHOD      "last-auth-method"
 #define STATE_KEY_LAST_SESSION          "last-session"
 
 

@@ -1,3 +1,18 @@
+Overview of changes in lightdm-gtk-greeter 2.0.10
+
+    * Login method selection:
+      - "Login with" selector (Password / Fingerprint / YubiKey / ...) when
+        lightdm.conf sets auth-methods to more than one method; hidden
+        otherwise, so nothing changes by default
+      - Switching the method restarts authentication immediately; LightDM
+        stops the previous PAM attempt instead of waiting for its timeout
+      - The password field is hidden for passwordless methods and shown
+        again when PAM asks for something (e.g. a security key PIN)
+      - A successful fingerprint/key login starts the session directly
+      - The last used method is remembered (state key last-auth-method)
+      - Requires liblightdm-gobject with
+        lightdm_greeter_authenticate_with_method(); builds without it
+
 Overview of changes in lightdm-gtk-greeter 2.0.9
 
     * CI:

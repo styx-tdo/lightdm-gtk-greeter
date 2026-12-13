@@ -14,7 +14,7 @@
 dnl Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.64])
-AC_INIT([lightdm-gtk-greeter],[2.0.9],[https://github.com/xubuntu/lightdm-gtk-greeter])
+AC_INIT([lightdm-gtk-greeter],[2.0.10],[https://github.com/xubuntu/lightdm-gtk-greeter])
 AC_CONFIG_HEADERS([config.h])
 AC_CONFIG_SRCDIR([src/lightdm-gtk-greeter.c])
 AC_CONFIG_MACRO_DIR([m4])
@@ -47,6 +47,13 @@ PKG_CHECK_MODULES([LIGHTDMGOBJECT], [liblightdm-gobject-1 >= 1.19.2],
   [PKG_CHECK_MODULES([LIGHTDMGOBJECT], [liblightdm-gobject-1 >= 1.3.5])]
 )
 PKG_CHECK_MODULES([LIBX11], [x11])
+
+dnl Login method selection (lightdm with auth-methods support)
+save_LIBS="$LIBS"
+LIBS="$LIBS $LIGHTDMGOBJECT_LIBS"
+AC_CHECK_FUNC([lightdm_greeter_authenticate_with_method],
+  [AC_DEFINE([HAVE_LIBLIGHTDMGOBJECT_AUTH_METHODS], [1], [liblightdm-gobject supports login method selection])])
+LIBS="$save_LIBS"
 
 dnl ###########################################################################
 dnl Optional dependencies

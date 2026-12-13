@@ -92,6 +92,8 @@ static GtkWidget    *screen_overlay_child;
 static GtkWidget    *login_window;
 static GtkImage     *user_image;
 static GtkComboBox  *user_combo;
+/* Login method selector ("Login with"), see auth-methods in lightdm.conf */
+static GtkComboBoxText *auth_method_combo;
 static GtkEntry     *username_entry, *password_entry;
 static GtkLabel     *message_label;
 static GtkInfoBar   *info_bar;
@@ -2126,6 +2128,56 @@ set_user_background (const gchar *user_name)
     }
 }
 
+/* Label shown in the login method selector */
+static gchar *
+auth_method_label (const gchar *method)
+{
+    if (g_strcmp0 (method, "password") == 0)
+        return g_strdup (_("Password"));
+    if (g_strcmp0 (method, "fingerprint") == 0)
+        return g_strdup (_("Fingerprint"));
+    if (g_strcmp0 (method, "yubikey") == 0)
+        return g_strdup (_("YubiKey"));
+    if (g_strcmp0 (method, "smartcard") == 0)
+        return g_strdup (_("Smart card"));
+    /* custom method: "face-unlock" -> "Face unlock" */
+    gchar *label = g_strdelimit (g_strdup (method), "-_", ' ');
+    if (label[0])
+        label[0] = g_ascii_toupper (label[0]);
+    return label;
+}
+
+static const gchar *
+get_auth_method (void)
+{
+    if (!auth_method_combo)
+        return "password";
+    const gchar *method = gtk_combo_box_get_active_id (GTK_COMBO_BOX (auth_method_combo));
+    return method ? method : "password";
+}
+
+static void
+greeter_authenticate (const gchar *username)
+{
+#ifdef HAVE_LIBLIGHTDMGOBJECT_AUTH_METHODS
+    const gchar *method = get_auth_method ();
+    if (g_strcmp0 (method, "password") != 0)
+    {
+        /* Nothing to type unless PAM asks (e.g. a security key PIN);
+         * process_prompts() shows the field again for real prompts. */
+        gtk_widget_hide (GTK_WIDGET (password_entry));
+        g_debug ("Authenticating %s with method %s", username ? username : "(prompt)", method);
+        lightdm_greeter_authenticate_with_method (greeter, username, method, NULL);
+        return;
+    }
+#endif
+#ifdef HAVE_LIBLIGHTDMGOBJECT_1_19_2
+    lightdm_greeter_authenticate (greeter, username, NULL);
+#else
+    lightdm_greeter_authenticate (greeter, username);
+#endif
+}
+
 static void
 start_authentication (const gchar *username)
 {
@@ -2146,11 +2198,7 @@ start_authentication (const gchar *username)
     {
         gtk_widget_show (GTK_WIDGET (username_entry));
         gtk_widget_show (GTK_WIDGET (cancel_button));
-#ifdef HAVE_LIBLIGHTDMGOBJECT_1_19_2
-        lightdm_greeter_authenticate (greeter, NULL, NULL);
-#else
-        lightdm_greeter_authenticate (greeter, NULL);
-#endif
+        greeter_authenticate (NULL);
 
         if (lightdm_greeter_get_lock_hint (greeter))
         {
@@ -2191,11 +2239,7 @@ start_authentication (const gchar *username)
             set_session (NULL);
             set_language (NULL);
         }
-#ifdef HAVE_LIBLIGHTDMGOBJECT_1_19_2
-        lightdm_greeter_authenticate (greeter, username, NULL);
-#else
-        lightdm_greeter_authenticate (greeter, username);
-#endif
+        greeter_authenticate (username);
     }
 }
 
@@ -2506,6 +2550,69 @@ login_cb (GtkWidget *widget)
         start_authentication (lightdm_greeter_get_authentication_user (greeter));
 }
 
+/* Switching the method restarts authentication for the selected user right
+ * away; LightDM stops the previous PAM conversation instead of letting it
+ * run into its timeout. */
+void auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data);
+G_MODULE_EXPORT
+void
+auth_method_combo_changed_cb (GtkComboBox *widget, gpointer user_data)
+{
+    GtkTreeIter iter;
+    gchar *user = NULL;
+
+    config_set_string (STATE_SECTION_GREETER, STATE_KEY_LAST_AUTH_METHOD, get_auth_method ());
+    set_message_label (LIGHTDM_MESSAGE_TYPE_INFO, NULL);
+
+    if (gtk_combo_box_get_active_iter (user_combo, &iter))
+        gtk_tree_model_get (gtk_combo_box_get_model (user_combo), &iter, 0, &user, -1);
+
+    if (user && g_strcmp0 (user, "*guest") != 0)
+    {
+        gtk_entry_set_text (password_entry, "");
+        start_authentication (user);
+    }
+    g_free (user);
+}
+
+static void
+init_auth_method_combo (GtkGrid *grid)
+{
+    gchar **methods = NULL;
+
+#ifdef HAVE_LIBLIGHTDMGOBJECT_AUTH_METHODS
+    methods = lightdm_greeter_get_auth_methods_hint (greeter);
+#endif
+    if (!methods || g_strv_length (methods) < 2)
+    {
+        /* Single method (the default): no selector, behave as before */
+        g_strfreev (methods);
+        return;
+    }
+
+    auth_method_combo = GTK_COMBO_BOX_TEXT (gtk_combo_box_text_new ());
+    gtk_widget_set_name (GTK_WIDGET (auth_method_combo), "auth_method_combobox");
+    gtk_widget_set_tooltip_text (GTK_WIDGET (auth_method_combo), _("Login method"));
+    for (gchar **m = methods; *m; m++)
+    {
+        gchar *label = auth_method_label (*m);
+        gtk_combo_box_text_append (auth_method_combo, *m, label);
+        g_free (label);
+    }
+
+    gchar *last = config_get_string (STATE_SECTION_GREETER, STATE_KEY_LAST_AUTH_METHOD, NULL);
+    if (!last || !gtk_combo_box_set_active_id (GTK_COMBO_BOX (auth_method_combo), last))
+        gtk_combo_box_set_active (GTK_COMBO_BOX (auth_method_combo), 0);
+    g_free (last);
+    g_strfreev (methods);
+
+    gtk_widget_set_margin_top (GTK_WIDGET (auth_method_combo), 6);
+    gtk_widget_set_margin_bottom (GTK_WIDGET (auth_method_combo), 6);
+    gtk_grid_attach (grid, GTK_WIDGET (auth_method_combo), 1, 3, 1, 1);
+    gtk_widget_show (GTK_WIDGET (auth_method_combo));
+    g_signal_connect (auth_method_combo, "changed", G_CALLBACK (auth_method_combo_changed_cb), NULL);
+}
+
 void cancel_cb (GtkWidget *widget);
 G_MODULE_EXPORT
 void
@@ -2622,7 +2729,8 @@ authentication_complete_cb (LightDMGreeter *ldm)
 
     if (lightdm_greeter_get_is_authenticated (ldm))
     {
-        if (prompted)
+        /* Fingerprint, security key etc. need no further confirmation */
+        if (prompted || g_strcmp0 (get_auth_method (), "password") != 0)
             start_session ();
         else
         {
@@ -3104,6 +3212,7 @@ main (int argc, char **argv)
     message_label = GTK_LABEL (gtk_builder_get_object (builder, "message_label"));
     cancel_button = GTK_BUTTON (gtk_builder_get_object (builder, "cancel_button"));
     login_button = GTK_BUTTON (gtk_builder_get_object (builder, "login_button"));
+    init_auth_method_combo (GTK_GRID (gtk_builder_get_object (builder, "grid1")));
 
     /* Panel window*/
     panel_window = GTK_WIDGET (gtk_builder_get_object (builder, "panel_window"));
